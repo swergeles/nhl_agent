@@ -1,0 +1,274 @@
+name: Daily NHL Pre-Game Blurb
+
+on:
+  repository_dispatch:
+    types:
+      - send_capitals_blurb
+      - send_capitals_sms
+  workflow_dispatch:
+    inputs:
+      team_abbrev:
+        description: '3-letter NHL team abbreviation (e.g., WSH, EDM, TOR)'
+        required: false
+        default: 'WSH'
+        type: string
+      target_date:
+        description: 'Optional target date in YYYY-MM-DD (America/New_York); leave empty for today'
+        required: false
+        default: ''
+        type: string
+      open_pr:
+        description: 'Open or update a pull request instead of committing directly to main'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+concurrency:
+  group: daily-nhl-blurb-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate-pregame-blurb:
+    name: Fetch & Commit Pre-Game Blurb
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve and validate dispatch inputs
+        id: inputs
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TEAM: ${{ inputs.team_abbrev }}
+          INPUT_DATE: ${{ inputs.target_date }}
+          INPUT_OPEN_PR: ${{ inputs.open_pr }}
+          DISPATCH_TEAM: ${{ github.event.client_payload.team_abbrev }}
+          DISPATCH_DATE: ${{ github.event.client_payload.target_date }}
+          DISPATCH_OPEN_PR: ${{ github.event.client_payload.open_pr }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          import datetime
+
+          event_name = os.environ["EVENT_NAME"]
+          if event_name == "repository_dispatch":
+              raw_team = os.environ.get("DISPATCH_TEAM") or "WSH"
+              raw_date = os.environ.get("DISPATCH_DATE") or ""
+              raw_open_pr = os.environ.get("DISPATCH_OPEN_PR") or "false"
+          else:
+              raw_team = os.environ.get("INPUT_TEAM") or "WSH"
+              raw_date = os.environ.get("INPUT_DATE") or ""
+              raw_open_pr = os.environ.get("INPUT_OPEN_PR") or "false"
+
+          team = raw_team.strip().upper()
+          if not re.fullmatch(r"[A-Z]{3}", team):
+              raise SystemExit(f"Invalid team_abbrev: {team!r} (expected 3 uppercase letters)")
+
+          target_date = raw_date.strip()
+          if target_date:
+              datetime.date.fromisoformat(target_date)
+
+          open_pr = "true" if str(raw_open_pr).strip().lower() in {"true", "1", "yes"} else "false"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"team_abbrev={team}\n")
+              fh.write(f"target_date={target_date}\n")
+              fh.write(f"open_pr={open_pr}\n")
+          PY
+
+      - name: Validate Cloud Run and WIF repository variables
+        shell: bash
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          CLOUD_RUN_SERVICE_URL: ${{ vars.CLOUD_RUN_SERVICE_URL }}
+        run: |
+          set -euo pipefail
+          for var_name in GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT CLOUD_RUN_SERVICE_URL; do
+            if [ -z "${!var_name}" ]; then
+              echo "ERROR: Repository variable ${var_name} is not configured."
+              exit 1
+            fi
+          done
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: 'id_token'
+          id_token_audience: ${{ vars.CLOUD_RUN_SERVICE_URL }}
+          id_token_include_email: true
+
+      - name: Invoke authenticated Cloud Run pre-game blurb endpoint and write outputs
+        id: blurb
+        shell: bash
+        env:
+          CLOUD_RUN_SERVICE_URL: ${{ vars.CLOUD_RUN_SERVICE_URL }}
+          ID_TOKEN: ${{ steps.auth.outputs.id_token }}
+          TEAM_ABBREV: ${{ steps.inputs.outputs.team_abbrev }}
+          TARGET_DATE: ${{ steps.inputs.outputs.target_date }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+          import urllib.error
+          import urllib.request
+
+          base_url = os.environ["CLOUD_RUN_SERVICE_URL"].rstrip("/")
+          endpoint = f"{base_url}/api/v1/pregame-blurb"
+          id_token = os.environ["ID_TOKEN"]
+          team_abbrev = os.environ["TEAM_ABBREV"]
+          target_date = os.environ["TARGET_DATE"]
+
+          payload = {"team_abbrev": team_abbrev}
+          if target_date:
+              payload["target_date"] = target_date
+
+          request = urllib.request.Request(
+              endpoint,
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Authorization": f"Bearer {id_token}",
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+              },
+              method="POST",
+          )
+
+          try:
+              with urllib.request.urlopen(request, timeout=120) as resp:
+                  status = resp.status
+                  body = resp.read().decode("utf-8")
+          except urllib.error.HTTPError as exc:
+              err_body = exc.read().decode("utf-8", errors="replace")
+              raise SystemExit(
+                  f"Cloud Run endpoint returned HTTP {exc.code}: {err_body}"
+              ) from exc
+
+          if status != 200:
+              raise SystemExit(f"Unexpected HTTP status {status}: {body}")
+
+          data = json.loads(body)
+          game_date = str(data.get("game_date", "")).strip()
+          resp_team = str(data.get("team_abbrev", team_abbrev)).strip().upper()
+          has_game = bool(data.get("has_game", False))
+          formatted_text = str(data.get("formatted_text", "")).strip()
+          archive_filename = data.get("archive_filename")
+
+          if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", game_date):
+              raise SystemExit(f"Invalid game_date in response: {game_date!r}")
+          if not re.fullmatch(r"[A-Z]{3}", resp_team):
+              raise SystemExit(f"Invalid team_abbrev in response: {resp_team!r}")
+          if not formatted_text:
+              raise SystemExit("Cloud Run response returned empty formatted_text.")
+
+          games_dir = pathlib.Path("games_texts")
+          archive_dir = games_dir / "archive"
+          archive_dir.mkdir(parents=True, exist_ok=True)
+
+          team_lower = resp_team.lower()
+          primary_name = (
+              "todays_caps_game.txt"
+              if resp_team == "WSH"
+              else f"todays_{team_lower}_game.txt"
+          )
+          primary_path = games_dir / primary_name
+          primary_path.write_text(f"{formatted_text}\n", encoding="utf-8")
+
+          archive_path_str = ""
+          if has_game and archive_filename:
+              archive_name = str(archive_filename).strip()
+              if (
+                  "/" in archive_name
+                  or "\\" in archive_name
+                  or ".." in archive_name
+                  or not archive_name.endswith(".txt")
+              ):
+                  raise SystemExit(f"Unsafe archive_filename in response: {archive_name!r}")
+              archive_path = archive_dir / archive_name
+              archive_path.write_text(f"{formatted_text}\n", encoding="utf-8")
+              archive_path_str = str(archive_path)
+
+          print(f"Wrote primary blurb to {primary_path} (has_game={has_game})")
+          if archive_path_str:
+              print(f"Wrote archive blurb to {archive_path_str}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"game_date={game_date}\n")
+              fh.write(f"team_abbrev={resp_team}\n")
+              fh.write(f"team_lower={team_lower}\n")
+              fh.write(f"has_game={'true' if has_game else 'false'}\n")
+              fh.write(f"primary_path={primary_path}\n")
+              fh.write(f"archive_path={archive_path_str}\n")
+          PY
+
+      - name: Commit and push directly to main
+        if: steps.inputs.outputs.open_pr != 'true'
+        shell: bash
+        env:
+          GAME_DATE: ${{ steps.blurb.outputs.game_date }}
+          TEAM_ABBREV: ${{ steps.blurb.outputs.team_abbrev }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add games_texts/
+          if git diff --cached --quiet; then
+            echo "No changes to commit in games_texts/."
+            exit 0
+          fi
+          git commit -m "chore(blurb): update ${TEAM_ABBREV} pre-game blurb for ${GAME_DATE}"
+          git push origin HEAD:main
+
+      - name: Create or update pull request
+        if: steps.inputs.outputs.open_pr == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GAME_DATE: ${{ steps.blurb.outputs.game_date }}
+          TEAM_ABBREV: ${{ steps.blurb.outputs.team_abbrev }}
+          TEAM_LOWER: ${{ steps.blurb.outputs.team_lower }}
+          HAS_GAME: ${{ steps.blurb.outputs.has_game }}
+          PRIMARY_PATH: ${{ steps.blurb.outputs.primary_path }}
+          ARCHIVE_PATH: ${{ steps.blurb.outputs.archive_path }}
+        run: |
+          set -euo pipefail
+          BRANCH="blurb/${GAME_DATE}-${TEAM_LOWER}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "${BRANCH}"
+          git add games_texts/
+          if git diff --cached --quiet; then
+            echo "No changes to commit in games_texts/."
+            exit 0
+          fi
+          git commit -m "chore(blurb): update ${TEAM_ABBREV} pre-game blurb for ${GAME_DATE}"
+          git push --force-with-lease origin "${BRANCH}"
+
+          TITLE="chore(blurb): ${TEAM_ABBREV} pre-game blurb for ${GAME_DATE}"
+          BODY="Automated NHL pre-game blurb generated via authenticated Cloud Run endpoint.\n\n- Team: \`${TEAM_ABBREV}\`\n- Date: \`${GAME_DATE}\`\n- Has game: \`${HAS_GAME}\`\n- Primary file: \`${PRIMARY_PATH}\`"
+          if [ -n "${ARCHIVE_PATH}" ]; then
+            BODY="${BODY}\n- Archive file: \`${ARCHIVE_PATH}\`"
+          fi
+
+          EXISTING_PR="$(gh pr list --head "${BRANCH}" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "${EXISTING_PR}" ]; then
+            gh pr edit "${EXISTING_PR}" --title "${TITLE}" --body "$(printf '%b' "${BODY}")"
+          else
+            gh pr create --base main --head "${BRANCH}" --title "${TITLE}" --body "$(printf '%b' "${BODY}")"
+          fi

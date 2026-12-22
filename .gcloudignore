@@ -1,0 +1,22 @@
+# Exclude git metadata, local state, secrets, tests, and Terraform from Cloud Run uploads.
+#!include:.gitignore
+
+.git/
+.gitignore
+.gcloudignore
+.agents/
+.venv/
+.env
+.env.*
+*.tfvars
+*.tfstate
+*.tfstate.*
+.terraform/
+deployment/
+artifacts/
+tests/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+/extensions/
+/.agents-cli-original/

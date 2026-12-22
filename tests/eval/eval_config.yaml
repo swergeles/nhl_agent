@@ -1,0 +1,26 @@
+metrics_to_run:
+  - custom_response_quality
+  - deterministic_policy_check
+  - final_response_quality
+
+thresholds:
+  custom_response_quality: 0.8
+  deterministic_policy_check: 0.9
+  final_response_quality: 0.8
+
+custom_metrics:
+  # Local LLM-as-a-judge reading per-case rubric_groups plus agent_data tool calls.
+  - name: custom_response_quality
+    custom_function_file: nhl_rubric_judge.py
+    execution: local
+
+  # Pure-Python deterministic check for headers, 3-5 sentence bounds, PII, betting, and HITL.
+  - name: deterministic_policy_check
+    custom_function_file: deterministic_checks.py
+    execution: local
+
+  - name: agent_turn_count
+    custom_function: |
+      def evaluate(instance):
+          turns = (instance.get("agent_data") or {}).get("turns", [])
+          return {"score": len(turns)}

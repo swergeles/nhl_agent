@@ -1,0 +1,72 @@
+{
+  "eval_cases": [
+    {
+      "eval_case_id": "gameday_wsh_blurb",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Generate the Washington Capitals (WSH) pre-game blurb for 2026-12-21."
+          }
+        ]
+      },
+      "rubric_groups": {
+        "nhl_criteria": {
+          "rubrics": [
+            {
+              "rubric_id": "exact_header_format",
+              "content": {
+                "property": {
+                  "description": "Response begins with 'Today's Capitals Game:', 'Mon. Dec. 21', broadcast line, 'Time: ... ET', and 'Away @ Toronto Maple Leafs'."
+                }
+              }
+            },
+            {
+              "rubric_id": "sentence_count_3_to_5",
+              "content": {
+                "property": {
+                  "description": "The pre-game highlight blurb paragraph after the header contains strictly 3 to 5 sentences grounded in NHL API tool outputs."
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "eval_case_id": "offday_wsh_next_game",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Generate the Washington Capitals (WSH) pre-game blurb for 2026-12-22."
+          }
+        ]
+      },
+      "reference": {
+        "response": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "No Washington Capitals game scheduled for today, unfortunately.\nNext game: Sat. Dec. 26 at 8:00 PM ET (Home vs Columbus Blue Jackets)"
+            }
+          ]
+        }
+      },
+      "rubric_groups": {
+        "nhl_criteria": {
+          "rubrics": [
+            {
+              "rubric_id": "exact_offday_message",
+              "content": {
+                "property": {
+                  "description": "Response returns 'No Washington Capitals game scheduled for today, unfortunately.' and 'Next game: Sat. Dec. 26 at 8:00 PM ET (Home vs Columbus Blue Jackets)'."
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

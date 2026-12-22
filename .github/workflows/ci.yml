@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'games_texts/**'
+  pull_request:
+    paths-ignore:
+      - 'games_texts/**'
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    name: Lint, Format & Unit/Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.13
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.13'
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --dev --extra lint
+
+      - name: Run ruff lint check
+        run: uv run ruff check .
+
+      - name: Run ruff format check
+        run: uv run ruff format --check .
+
+      - name: Run full pytest suite
+        run: uv run pytest
+
+  terraform-validate:
+    name: Terraform Format & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.6.0'
+          terraform_wrapper: false
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive deployment/terraform
+
+      - name: Initialize Terraform without backend
+        run: terraform -chdir=deployment/terraform/single-project init -backend=false
+
+      - name: Validate Terraform configuration
+        run: terraform -chdir=deployment/terraform/single-project validate
+
+  public-hygiene-scan:
+    name: Public Repo Secret & Hygiene Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Scan for leaked secrets, internal domains, Airlock proxies, and excluded artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Bracket-escaped regexes prevent this workflow file from self-matching.
+          PATTERN='[S]ENDER_EMAIL|[G]MAIL_APP_PASSWORD|[V]ERIZON_NUMBERS|[v]zwpix|airlock-proxy[.]uplink[.]goog|artifact-foundry[-]prod|[@]google[.]com|[.]corp[.]google[.]com|g[o]ogleplex|[a]ltostrat[.]com|AIz[a][0-9A-Za-z_-]{35}|gh[p]_[0-9A-Za-z]{36}|github_pa[t]_|BEGIN [A-Z ]*PRIVATE [K]EY'
+          if git grep -n -I -P "$PATTERN"; then
+            echo "ERROR: Prohibited secret, internal domain, or excluded string detected."
+            exit 1
+          fi
+
+      - name: Verify Terraform security invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git grep -n -I -P 'allUsers|allAuthenticatedUsers|bigquery\.googleapis\.com|google_secret_manager_secret_version' -- deployment/terraform; then
+            echo "ERROR: Prohibited public ingress, BigQuery API, or Terraform-managed secret version found."
+            exit 1
+          fi
+
+      - name: Verify no cron trigger exists in daily blurb workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -n -E '^[[:space:]]*schedule:' .github/workflows/daily_caps_blurb.yml; then
+            echo "ERROR: Cron trigger is not permitted in daily_caps_blurb.yml."
+            exit 1
+          fi

@@ -1,0 +1,74 @@
+# Orchestration & agent tooling state
+.agents/
+.adk/
+.google-agents-cli/
+.agents-cli-scripts/
+/.agents-cli-original/
+
+# Environments & local secrets
+.env
+.env.*
+!.env.example
+.venv/
+.venv*
+env/
+venv/
+ENV/
+*.pem
+*-key.json
+credentials*.json
+
+# Terraform local variables, state & caches
+*.tfvars
+!*.tfvars.example
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+deployment_metadata.json
+deployment_metadata.json.lock
+
+# Python byte-compiled / caches / packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+*.egg-info/
+*.egg
+MANIFEST
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+coverage.xml
+.hypothesis/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ty/
+
+# Local artifacts & databases
+artifacts/
+*.db
+*.sqlite*
+*.log
+.saved_chats
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
