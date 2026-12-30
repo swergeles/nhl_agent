@@ -111,6 +111,35 @@ jobs:
           id_token_audience: ${{ vars.CLOUD_RUN_SERVICE_URL }}
           id_token_include_email: true
 
+      - name: Warm up Cloud Run instance
+        shell: bash
+        env:
+          CLOUD_RUN_SERVICE_URL: ${{ vars.CLOUD_RUN_SERVICE_URL }}
+          ID_TOKEN: ${{ steps.auth.outputs.id_token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import time
+          import urllib.error
+          import urllib.request
+
+          health_url = f"{os.environ['CLOUD_RUN_SERVICE_URL'].rstrip('/')}/health"
+          req = urllib.request.Request(
+              health_url,
+              headers={"Authorization": f"Bearer {os.environ['ID_TOKEN']}"},
+              method="GET",
+          )
+          start = time.monotonic()
+          try:
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  elapsed = time.monotonic() - start
+                  print(f"Cloud Run warm-up HTTP {resp.status} in {elapsed:.1f}s")
+          except (urllib.error.URLError, TimeoutError) as exc:
+              elapsed = time.monotonic() - start
+              print(f"Warning: Cloud Run warm-up did not complete in {elapsed:.1f}s: {exc}")
+          PY
+
       - name: Invoke authenticated Cloud Run pre-game blurb endpoint and write outputs
         id: blurb
         shell: bash
@@ -126,6 +155,7 @@ jobs:
           import os
           import pathlib
           import re
+          import time
           import urllib.error
           import urllib.request
 
@@ -150,14 +180,23 @@ jobs:
               method="POST",
           )
 
+          start = time.monotonic()
           try:
-              with urllib.request.urlopen(request, timeout=120) as resp:
+              with urllib.request.urlopen(request, timeout=300) as resp:
                   status = resp.status
                   body = resp.read().decode("utf-8")
+              elapsed = time.monotonic() - start
+              print(f"Cloud Run endpoint responded HTTP {status} in {elapsed:.1f}s")
           except urllib.error.HTTPError as exc:
+              elapsed = time.monotonic() - start
               err_body = exc.read().decode("utf-8", errors="replace")
               raise SystemExit(
-                  f"Cloud Run endpoint returned HTTP {exc.code}: {err_body}"
+                  f"Cloud Run endpoint returned HTTP {exc.code} after {elapsed:.1f}s: {err_body}"
+              ) from exc
+          except (urllib.error.URLError, TimeoutError) as exc:
+              elapsed = time.monotonic() - start
+              raise SystemExit(
+                  f"Cloud Run endpoint request failed after {elapsed:.1f}s: {exc}"
               ) from exc
 
           if status != 200:
