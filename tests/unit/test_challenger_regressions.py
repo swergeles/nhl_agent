@@ -357,9 +357,9 @@ class TestConcurrentApiStateIsolationRegression:
                     ),
                 )
 
-        orig_runner = getattr(fast_api_module.app.state, "runner", None)
+        orig_runner = getattr(fast_api_module.app.state, "blurb_runner", None)
         orig_app_name = getattr(fast_api_module.app.state, "agent_app_name", None)
-        fast_api_module.app.state.runner = SlowInspectRunner()
+        fast_api_module.app.state.blurb_runner = SlowInspectRunner()
         fast_api_module.app.state.agent_app_name = "app"
         try:
             transport = httpx.ASGITransport(app=fast_api_module.app)
@@ -403,5 +403,5 @@ class TestConcurrentApiStateIsolationRegression:
             assert observed["TOR"]["preferred_team"] == "TOR"
             assert observed["TOR"]["blurb_tone"] == "analytical"
         finally:
-            fast_api_module.app.state.runner = orig_runner
+            fast_api_module.app.state.blurb_runner = orig_runner
             fast_api_module.app.state.agent_app_name = orig_app_name

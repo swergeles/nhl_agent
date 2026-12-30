@@ -25,7 +25,7 @@ COPY --chown=appuser:appuser ./pyproject.toml ./README.md ./uv.lock* ./
 
 COPY --chown=appuser:appuser ./app ./app
 
-RUN uv sync --frozen \
+RUN uv sync --frozen --compile-bytecode \
     && mkdir -p /code/games_texts/archive \
     && chown -R appuser:appuser /code \
     && chmod -R a+rX /code/app /code/.venv

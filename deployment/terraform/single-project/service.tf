@@ -45,6 +45,7 @@ resource "google_cloud_run_v2_service" "agent" {
           cpu    = "1"
           memory = "4Gi"
         }
+        startup_cpu_boost = true
       }
 
       env {

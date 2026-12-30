@@ -7,7 +7,7 @@ Exports both ``root_agent`` (``nhl_pregame_coordinator``) and ``app``
 
 from __future__ import annotations
 
-from google.adk.agents import LlmAgent
+from google.adk.agents import BaseAgent, LlmAgent
 from google.adk.apps import App, ResumabilityConfig
 from google.adk.apps.app import EventsCompactionConfig
 from google.adk.apps.llm_event_summarizer import LlmEventSummarizer
@@ -43,7 +43,7 @@ def build_events_compaction_config() -> EventsCompactionConfig:
 
 def build_app(
     *,
-    root: LlmAgent | None = None,
+    root: BaseAgent | None = None,
     plugins: list[BasePlugin] | None = None,
     name: str = "app",
 ) -> App:

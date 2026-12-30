@@ -97,6 +97,27 @@ def _create_shared_runner() -> tuple[Runner, Any, Any]:
     return runner, adk_app, root_agent
 
 
+def _create_pregame_blurb_runner() -> tuple[Runner, Any]:
+    """Build a direct Runner rooted at ``pregame_blurb_pipeline``.
+
+    Avoids spending an extra ``REASONING_MODEL`` coordinator transfer turn on
+    ``POST /api/v1/pregame-blurb`` while preserving all default plugins,
+    sessions, artifacts, and memory services.
+    """
+    from app.agent import build_app
+    from app.agents.pipeline import build_pregame_blurb_pipeline
+
+    blurb_app = build_app(root=build_pregame_blurb_pipeline(), name="app")
+    runner = Runner(
+        app=blurb_app,
+        session_service=services.get_session_service(),
+        artifact_service=services.get_artifact_service(),
+        memory_service=services.get_memory_service(),
+        auto_create_session=True,
+    )
+    return runner, blurb_app
+
+
 def _get_or_create_runner(fastapi_app: FastAPI) -> tuple[Runner, str]:
     runner: Runner | None = getattr(fastapi_app.state, "runner", None)
     app_name: str | None = getattr(fastapi_app.state, "agent_app_name", None)
@@ -110,11 +131,30 @@ def _get_or_create_runner(fastapi_app: FastAPI) -> tuple[Runner, str]:
     return runner, adk_app.name
 
 
-async def _drain_async_memory_plugins(adk_app: Any) -> None:
-    plugins = getattr(adk_app, "plugins", None) or []
-    for plugin in plugins:
-        if isinstance(plugin, AsyncMemoryConsolidationPlugin):
-            await plugin.drain_pending_tasks()
+def _get_or_create_blurb_runner(fastapi_app: FastAPI) -> tuple[Runner, str]:
+    runner: Runner | None = getattr(fastapi_app.state, "blurb_runner", None)
+    app_name: str | None = getattr(fastapi_app.state, "agent_app_name", None)
+    if runner is not None and app_name:
+        return runner, app_name
+
+    runner, blurb_app = _create_pregame_blurb_runner()
+    fastapi_app.state.blurb_runner = runner
+    fastapi_app.state.blurb_adk_app = blurb_app
+    fastapi_app.state.agent_app_name = blurb_app.name
+    return runner, blurb_app.name
+
+
+async def _drain_async_memory_plugins(*adk_apps: Any) -> None:
+    seen: set[int] = set()
+    for adk_app in adk_apps:
+        plugins = getattr(adk_app, "plugins", None) or []
+        for plugin in plugins:
+            if (
+                isinstance(plugin, AsyncMemoryConsolidationPlugin)
+                and id(plugin) not in seen
+            ):
+                seen.add(id(plugin))
+                await plugin.drain_pending_tasks()
 
 
 @contextlib.asynccontextmanager
@@ -124,8 +164,11 @@ async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
     configure_tracing()
 
     runner, adk_app, root_agent = _create_shared_runner()
+    blurb_runner, blurb_adk_app = _create_pregame_blurb_runner()
     fastapi_app.state.runner = runner
     fastapi_app.state.adk_app = adk_app
+    fastapi_app.state.blurb_runner = blurb_runner
+    fastapi_app.state.blurb_adk_app = blurb_adk_app
     fastapi_app.state.agent_app_name = adk_app.name
 
     if not getattr(fastapi_app.state, "a2a_routes_attached", False):
@@ -141,7 +184,7 @@ async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        await _drain_async_memory_plugins(adk_app)
+        await _drain_async_memory_plugins(adk_app, blurb_adk_app)
         await close_nhl_client()
 
 
@@ -366,7 +409,7 @@ async def generate_pregame_blurb(
         },
     ):
         trace_id = get_current_trace_id()
-        runner, app_name = _get_or_create_runner(app)
+        runner, app_name = _get_or_create_blurb_runner(app)
 
         initial_state: dict[str, Any] = {
             "read_only_mode": True,
@@ -384,8 +427,8 @@ async def generate_pregame_blurb(
         )
 
         prompt = (
-            f"Run pregame_blurb_pipeline in read-only mode to generate the NHL "
-            f"pre-game blurb for team {request.team_abbrev} on {resolved_date} "
+            f"Generate the NHL pre-game blurb in read-only mode for team "
+            f"{request.team_abbrev} on {resolved_date} "
             f"(America/New_York) using the {request.blurb_tone} tone. "
             f"Do not write or publish files to disk."
         )

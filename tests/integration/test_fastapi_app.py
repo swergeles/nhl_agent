@@ -93,6 +93,14 @@ class TestFastApiHealthA2aAndLifespan:
                 card_body = card_resp.json()
                 assert card_body["name"] == "nhl_pregame_coordinator"
 
+                assert fastapi_app.state.adk_app.root_agent.name == (
+                    "nhl_pregame_coordinator"
+                )
+                assert fastapi_app.state.blurb_adk_app.root_agent.name == (
+                    "pregame_blurb_pipeline"
+                )
+                assert fastapi_app.state.blurb_runner is not fastapi_app.state.runner
+
         drain_spy.assert_awaited_once()
         close_spy.assert_awaited_once()
 
@@ -169,9 +177,9 @@ class TestPregameBlurbEndpoint:
             final_text=full_text,
         )
 
-        prev_runner = getattr(fastapi_app.state, "runner", None)
+        prev_runner = getattr(fastapi_app.state, "blurb_runner", None)
         prev_app_name = getattr(fastapi_app.state, "agent_app_name", None)
-        fastapi_app.state.runner = fake_runner
+        fastapi_app.state.blurb_runner = fake_runner
         fastapi_app.state.agent_app_name = "app"
         try:
             transport = httpx.ASGITransport(app=fastapi_app)
@@ -183,7 +191,7 @@ class TestPregameBlurbEndpoint:
                     json={"team_abbrev": "wsh", "target_date": "2026-12-21"},
                 )
         finally:
-            fastapi_app.state.runner = prev_runner
+            fastapi_app.state.blurb_runner = prev_runner
             fastapi_app.state.agent_app_name = prev_app_name
 
         assert resp.status_code == 200
@@ -228,9 +236,9 @@ class TestPregameBlurbEndpoint:
             final_text=off_day_text,
         )
 
-        prev_runner = getattr(fastapi_app.state, "runner", None)
+        prev_runner = getattr(fastapi_app.state, "blurb_runner", None)
         prev_app_name = getattr(fastapi_app.state, "agent_app_name", None)
-        fastapi_app.state.runner = fake_runner
+        fastapi_app.state.blurb_runner = fake_runner
         fastapi_app.state.agent_app_name = "app"
         try:
             transport = httpx.ASGITransport(app=fastapi_app)
@@ -242,7 +250,7 @@ class TestPregameBlurbEndpoint:
                     json={"team_abbrev": "WSH", "target_date": "2026-12-22"},
                 )
         finally:
-            fastapi_app.state.runner = prev_runner
+            fastapi_app.state.blurb_runner = prev_runner
             fastapi_app.state.agent_app_name = prev_app_name
 
         assert resp.status_code == 200

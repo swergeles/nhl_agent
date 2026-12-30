@@ -163,7 +163,7 @@ def build_blurb_writer_agent() -> LlmAgent:
     return LlmAgent(
         name="blurb_writer_agent",
         model=build_gemini_model(REASONING_MODEL),
-        generate_content_config=build_generation_config(thinking_level="medium"),
+        generate_content_config=build_generation_config(thinking_level="low"),
         description=(
             "Synthesizes strictly grounded 3-5 sentence pre-game highlight blurbs "
             "matching the GameBlurbOutput schema."

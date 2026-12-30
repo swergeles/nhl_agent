@@ -48,5 +48,7 @@ resource "google_model_armor_template" "guardrail" {
     }
   }
 
+  template_metadata {}
+
   depends_on = [google_project_service.model_armor]
 }
